@@ -15,6 +15,7 @@ using Microsoft.Win32;
 static class Win {
     [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint tecla);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte tecla, byte scan, uint modo, IntPtr extra);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int pid);
     [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int n);
@@ -175,8 +176,10 @@ static class Programa {
     [STAThread] static void Main(string[] args) {
         bool nova; string marca = "TeclaMagica" + (Config.Teste ? ".teste" : "");
         using (var trava = new Mutex(true, marca, out nova))
-        using (var chamado = new EventWaitHandle(false, EventResetMode.AutoReset, marca + ".abrir")) {
-            if (!nova) { Win.AllowSetForegroundWindow(-1); chamado.Set(); return; }      // já está rodando: só abre a Central
+        using (var chamado = new EventWaitHandle(false, EventResetMode.AutoReset, marca + ".abrir"))
+        using (var anotar = new EventWaitHandle(false, EventResetMode.AutoReset, marca + ".anotar")) {
+            bool soAnotar = args.Contains("--anotar");                                   // botão do PhoneBox: vai direto para a caixinha
+            if (!nova) { Win.AllowSetForegroundWindow(-1); (soAnotar ? anotar : chamado).Set(); return; }      // já está rodando: abre a Central ou a caixinha
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             var j = new Janela(); var h = j.Handle;                                      // cria a janela escondida, para o atalho funcionar
             Icon ico; try { ico = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { ico = SystemIcons.Application; }
@@ -199,8 +202,11 @@ static class Programa {
             };
             icone.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) abrirCentral(); };
             ThreadPool.RegisterWaitForSingleObject(chamado, (o, x) => { try { j.BeginInvoke(abrirCentral); } catch (InvalidOperationException) { } }, null, -1, false);
+            // Quem chama é outro programa em segundo plano; um toque de Alt faz o Windows aceitar o foco na caixinha.
+            Action abrirCaixa = () => { Win.keybd_event(0x12, 0, 0, IntPtr.Zero); Win.keybd_event(0x12, 0, 2, IntPtr.Zero); j.Abrir(); };
+            ThreadPool.RegisterWaitForSingleObject(anotar, (o, x) => { try { j.BeginInvoke(abrirCaixa); } catch (InvalidOperationException) { } }, null, -1, false);
             if (!j.AtalhoOk && !Config.Teste) icone.ShowBalloonTip(6000, "Tecla Mágica", "Outro programa já usa " + Atalho.Nome + ". Troque o atalho na Central, em Para onde vai?", ToolTipIcon.Warning);
-            if (!args.Contains("--silencioso")) j.BeginInvoke(abrirCentral);
+            if (soAnotar) j.BeginInvoke(abrirCaixa); else if (!args.Contains("--silencioso")) j.BeginInvoke(abrirCentral);
             Application.Run(); GC.KeepAlive(trava); GC.KeepAlive(h);
         }
     }
